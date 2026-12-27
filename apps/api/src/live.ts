@@ -25,7 +25,7 @@ type BallEvent = {
 type CommentaryEvent = { type: "commentary"; seq: number; commentary: string };
 type ClientEvent = BallEvent | CommentaryEvent;
 
-const BALL_INTERVAL_MS = 20_000;
+const BALL_INTERVAL_MS = 10_000;
 const MAX_WICKETS = 10;
 
 const clients = new Map<string, Set<WebSocket>>();
