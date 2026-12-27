@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE "Match" ADD COLUMN     "totalOvers" INTEGER NOT NULL DEFAULT 20;

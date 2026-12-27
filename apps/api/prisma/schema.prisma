@@ -33,6 +33,7 @@ model Match {
   title               String
   teamA               String
   teamB               String
+  totalOvers          Int           @default(20)
   status              MatchStatus   @default(LIVE)
   currentInnings      Int           @default(1)
   currentInningsCycle Int           @default(1)

@@ -25,8 +25,7 @@ type BallEvent = {
 type CommentaryEvent = { type: "commentary"; seq: number; commentary: string };
 type ClientEvent = BallEvent | CommentaryEvent;
 
-const BALL_INTERVAL_MS = 1_000;
-const MAX_LEGAL_BALLS = 120;
+const BALL_INTERVAL_MS = 20_000;
 const MAX_WICKETS = 10;
 
 const clients = new Map<string, Set<WebSocket>>();
@@ -293,6 +292,7 @@ export async function startSimulator(
                 }
                 return;
             }
+            const maxLegalBalls = match.totalOvers * 6;
 
             const innings = match.currentInnings;
             const inningsCycle = match.currentInningsCycle;
@@ -320,7 +320,7 @@ export async function startSimulator(
             );
 
             if (
-                legalBalls >= MAX_LEGAL_BALLS ||
+                legalBalls >= maxLegalBalls ||
                 currentWickets >= MAX_WICKETS
             ) {
                 await settleCompletedInnings(
@@ -437,7 +437,7 @@ export async function startSimulator(
 
             if (innings === 1) {
                 if (
-                    updatedLegalBalls >= MAX_LEGAL_BALLS ||
+                    updatedLegalBalls >= maxLegalBalls ||
                     updatedWickets >= MAX_WICKETS
                 ) {
                     await settleCompletedInnings(
@@ -467,7 +467,7 @@ export async function startSimulator(
 
                 if (
                     updatedRuns >= target ||
-                    updatedLegalBalls >= MAX_LEGAL_BALLS ||
+                    updatedLegalBalls >= maxLegalBalls ||
                     updatedWickets >= MAX_WICKETS
                 ) {
                     await settleCompletedInnings(

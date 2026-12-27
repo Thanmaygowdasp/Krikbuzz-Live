@@ -30,6 +30,7 @@ type Match = {
   currentInnings: number;
   currentInningsCycle: number;
   status: string;
+  totalOvers: number;
 };
 
 type Score = {
@@ -140,6 +141,8 @@ export default function App() {
   const recoveringBallsRef = useRef(false);
   const notifiedWicketsRef = useRef(new Set<string>());
   const wicketToastTimerRef = useRef<number | null>(null);
+  const [newOversOption, setNewOversOption] = useState("20");
+  const [customOvers, setCustomOvers] = useState("20");
 
   useEffect(() => () => {
     if (wicketToastTimerRef.current !== null) window.clearTimeout(wicketToastTimerRef.current);
@@ -186,9 +189,9 @@ export default function App() {
 
       setMatch(previous =>
         previous?.id === current.id &&
-        previous.currentInnings === current.currentInnings &&
-        previous.currentInningsCycle === current.currentInningsCycle &&
-        previous.status === current.status
+          previous.currentInnings === current.currentInnings &&
+          previous.currentInningsCycle === current.currentInningsCycle &&
+          previous.status === current.status
           ? previous
           : current
       );
@@ -249,7 +252,7 @@ export default function App() {
         scoreSeqRef.current = scoreData.lastSeq;
         setScore(previous =>
           previous?.lastSeq === scoreData.lastSeq &&
-          JSON.stringify(previous) === JSON.stringify(scoreData)
+            JSON.stringify(previous) === JSON.stringify(scoreData)
             ? previous
             : scoreData
         );
@@ -257,7 +260,7 @@ export default function App() {
 
       setLeaderboard(previous =>
         JSON.stringify(previous) ===
-        JSON.stringify(leaderboardData.leaderboard || [])
+          JSON.stringify(leaderboardData.leaderboard || [])
           ? previous
           : leaderboardData.leaderboard || []
       );
@@ -276,44 +279,51 @@ export default function App() {
   }
 
   async function refreshScoreboard(matchId: string, innings: number) {
-  try {
-    const response = await fetch(
-      `${API}/api/matches/${matchId}/scoreboard?innings=${innings}`
-    );
+    try {
+      const response = await fetch(
+        `${API}/api/matches/${matchId}/scoreboard?innings=${innings}`
+      );
 
-    if (!response.ok) return;
+      if (!response.ok) return;
 
-    const snapshot = await response.json();
+      const snapshot = await response.json();
 
-    if (selectedMatchIdRef.current !== matchId) return;
+      if (selectedMatchIdRef.current !== matchId) return;
+      const actualInnings = snapshot.currentInnings ?? snapshot.innings;
 
-    if (
-      !shouldApplyScoreSnapshot(
-        snapshot.lastSeq,
-        lastSeqRef.current,
-        scoreSeqRef.current
-      )
-    ) {
-      return;
+      // The requested innings may be outdated if the match just transitioned.
+      if (snapshot.innings !== actualInnings) {
+        void refreshScoreboard(matchId, actualInnings);
+        return;
+      }
+
+      if (
+        !shouldApplyScoreSnapshot(
+          snapshot.lastSeq,
+          lastSeqRef.current,
+          scoreSeqRef.current
+        )
+      ) {
+        return;
+      }
+
+      scoreSeqRef.current = snapshot.lastSeq;
+      setScore(snapshot);
+
+      setMatch(previous => {
+        if (!previous || previous.id !== matchId) return previous;
+
+        return {
+          ...previous,
+          currentInnings: snapshot.currentInnings ?? snapshot.innings,
+          currentInningsCycle: snapshot.inningsCycle,
+          status: snapshot.status ?? previous.status
+        };
+      });
+    } catch (error) {
+      console.error("Failed to refresh scoreboard:", error);
     }
-
-    scoreSeqRef.current = snapshot.lastSeq;
-    setScore(snapshot);
-
-    setMatch(previous => {
-      if (!previous || previous.id !== matchId) return previous;
-
-      return {
-        ...previous,
-        currentInnings: snapshot.currentInnings ?? snapshot.innings,
-        currentInningsCycle: snapshot.inningsCycle,
-        status: snapshot.status ?? previous.status
-      };
-    });
-  } catch (error) {
-    console.error("Failed to refresh scoreboard:", error);
   }
-}
 
   function selectMatch(matchId: string) {
     ++matchRequestId.current;
@@ -350,6 +360,18 @@ export default function App() {
     event: React.FormEvent<HTMLFormElement>
   ) {
     event.preventDefault();
+    const totalOvers = newOversOption === "Custom"
+      ? Number(customOvers)
+      : Number(newOversOption);
+
+    if (
+      !Number.isInteger(totalOvers) ||
+      totalOvers < 1 ||
+      totalOvers > 50
+    ) {
+      setNotice("Overs must be a whole number between 1 and 50.");
+      return;
+    }
 
     if (!token) {
       setNotice("Please login as admin.");
@@ -366,7 +388,10 @@ export default function App() {
         body: JSON.stringify({
           teamA: newTeamA,
           teamB: newTeamB,
-          title: newMatchTitle
+          title: newMatchTitle,
+          totalOvers: newOversOption === "Custom"
+            ? Number(customOvers)
+            : Number(newOversOption)
         })
       });
 
@@ -858,8 +883,8 @@ export default function App() {
   // Latest over.
   const activeOver = currentInningsBalls.length > 0
     ? Math.max(
-        ...currentInningsBalls.map(ball => ball.over)
-      )
+      ...currentInningsBalls.map(ball => ball.over)
+    )
     : 0;
 
   const activeOverBalls = currentInningsBalls
@@ -1211,6 +1236,32 @@ export default function App() {
                   setNewMatchTitle(event.target.value)
                 }
               />
+              <label htmlFor="match-overs">Match Overs</label>
+
+              <select
+                id="match-overs"
+                value={newOversOption}
+                onChange={event => setNewOversOption(event.target.value)}
+              >
+                <option value="10">10 Overs</option>
+                <option value="20">20 Overs</option>
+                <option value="50">50 Overs</option>
+                <option value="Custom">Custom</option>
+              </select>
+
+              {newOversOption === "Custom" && (
+                <input
+                  type="number"
+                  aria-label="Custom match overs"
+                  placeholder="Enter overs (1–50)"
+                  min="1"
+                  max="50"
+                  step="1"
+                  value={customOvers}
+                  onChange={event => setCustomOvers(event.target.value)}
+                  required
+                />
+              )}
 
               <button
                 type="submit"
@@ -1351,14 +1402,13 @@ export default function App() {
             <div className="ball-list">
               {recentBalls.map(ball => (
                 <div
-                  className={`ball ${
-                    ball.wickets > 0
-                      ? "wicket"
-                      : ball.totalRuns === 4 ||
-                        ball.totalRuns === 6
-                        ? "boundary"
-                        : ""
-                  }`}
+                  className={`ball ${ball.wickets > 0
+                    ? "wicket"
+                    : ball.totalRuns === 4 ||
+                      ball.totalRuns === 6
+                      ? "boundary"
+                      : ""
+                    }`}
                   key={ball.seq}
                 >
                   {ball.wickets > 0

@@ -1,4 +1,4 @@
-import OpenAI from "openai";
+import { GoogleGenAI, Type } from "@google/genai";
 
 type BallInput = {
   legalDelivery: boolean;
@@ -24,6 +24,14 @@ export type MatchQuestionIntent =
 const intents: MatchQuestionIntent[] = [
   "run_rate", "runs", "score", "wickets", "overs", "latest_delivery", "top_scorer", "unsupported"
 ];
+function getGeminiClient() {
+  const apiKey = process.env.GEMINI_API_KEY;
+  return apiKey ? new GoogleGenAI({ apiKey }) : null;
+}
+
+function getGeminiModel() {
+  return process.env.GEMINI_MODEL || "gemini-2.5-flash";
+}
 export type MatchContext = {
   teamA: string;
   teamB: string;
@@ -123,42 +131,35 @@ export function answerMatchQuestion(question: string, match: MatchContext): stri
   return answerForIntent(classifyMatchQuestionLocally(question), match);
 }
 
-async function classifyWithOpenAI(
+async function classifyWithGemini(
   question: string,
   match: MatchContext
 ): Promise<MatchQuestionIntent | null> {
-  const apiKey = process.env.OPENAI_API_KEY;
-  const model = process.env.OPENAI_MODEL;
-  if (!apiKey || !model) return null;
-
-  const configuredTimeout = Number(process.env.OPENAI_TIMEOUT_MS);
-  const timeout = Number.isFinite(configuredTimeout) && configuredTimeout > 0
-    ? Math.min(configuredTimeout, 15_000)
-    : 4_000;
+  const client = getGeminiClient();
+  if (!client) return null;
 
   try {
-    const client = new OpenAI({ apiKey, timeout, maxRetries: 0 });
-    const response = await client.responses.create({
-      model,
-    instructions: "Classify the user's cricket question using only the supplied available match data. Return only one allowed intent. Use unsupported if the requested fact is absent. top_scorer is allowed only when topScorers contains stored batter totals.",
-      input: JSON.stringify({ question, availableMatchData: match }),
-      text: {
-        format: {
-          type: "json_schema",
-          name: "match_question_intent",
-          strict: true,
-          schema: {
-            type: "object",
-            properties: { intent: { type: "string", enum: intents } },
-            required: ["intent"],
-            additionalProperties: false
-          }
+    const response = await client.models.generateContent({
+      model: getGeminiModel(),
+      contents: `Classify this cricket question using only the available match data.
+Return unsupported if the requested fact is unavailable.
+Question: ${question}
+Match data: ${JSON.stringify(match)}`,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            intent: { type: Type.STRING, enum: intents }
+          },
+          required: ["intent"]
         }
       }
     });
 
-    const parsed = JSON.parse(response.output_text) as { intent?: unknown };
-    return typeof parsed.intent === "string" && intents.includes(parsed.intent as MatchQuestionIntent)
+    const parsed = JSON.parse(response.text ?? "") as { intent?: unknown };
+    return typeof parsed.intent === "string" &&
+      intents.includes(parsed.intent as MatchQuestionIntent)
       ? parsed.intent as MatchQuestionIntent
       : null;
   } catch {
@@ -169,7 +170,7 @@ async function classifyWithOpenAI(
 export async function answerMatchQuestionWithAI(
   question: string,
   match: MatchContext,
-  classifyIntent: typeof classifyWithOpenAI = classifyWithOpenAI
+  classifyIntent: typeof classifyWithGemini = classifyWithGemini
 ): Promise<string> {
   if (asksForUnavailablePlayerStatistics(question) && !match.topScorers?.length) {
     return answerForIntent("top_scorer", match);
@@ -212,29 +213,41 @@ export class ChatModerationUnavailableError extends Error {
 
 type ModerationProvider = (text: string) => Promise<boolean | null>;
 
-async function moderateWithOpenAI(text: string): Promise<boolean | null> {
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) return null;
+async function moderateWithGemini(text: string): Promise<boolean | null> {
+  const client = getGeminiClient();
+  if (!client) return null;
 
-  const configuredTimeout = Number(process.env.OPENAI_TIMEOUT_MS);
-  const timeout = Number.isFinite(configuredTimeout) && configuredTimeout > 0
-    ? Math.min(configuredTimeout, 15_000)
-    : 4_000;
-
-  const client = new OpenAI({ apiKey, timeout, maxRetries: 0 });
-  const response = await client.moderations.create({
-    model: "omni-moderation-latest",
-    input: text
+  const response = await client.models.generateContent({
+    model: getGeminiModel(),
+    contents: `You are a chat moderation classifier.
+Determine whether this message contains abusive, insulting, hateful,
+or harassing language. Normal cricket discussion is allowed.
+Return JSON with flagged=true if it violates this policy.
+Message: ${text}`,
+    config: {
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          flagged: { type: Type.BOOLEAN }
+        },
+        required: ["flagged"]
+      }
+    }
   });
-  const result = response.results[0];
-  if (!result) throw new Error("OpenAI moderation response contained no result");
-  return result.flagged;
+
+  const parsed = JSON.parse(response.text ?? "") as { flagged?: unknown };
+  if (typeof parsed.flagged !== "boolean") {
+    throw new Error("Invalid Gemini moderation response");
+  }
+
+  return parsed.flagged;
 }
 
 /** Use AI moderation when configured; configured-provider errors fail closed. */
 export async function moderateChatWithAI(
   text: string,
-  moderate: ModerationProvider = moderateWithOpenAI
+  moderate: ModerationProvider = moderateWithGemini
 ) {
   const local = moderateChatLocally(text);
   if (!local.allowed) return local;
@@ -306,53 +319,39 @@ function verifiedCommentaryChoices(ball: VerifiedCommentaryInput) {
 
 export type CommentaryProvider = (ball: VerifiedCommentaryInput, choices: string[]) => Promise<string | null>;
 
-async function requestCommentarySentence(ball: VerifiedCommentaryInput, choices: string[]): Promise<string | null> {
-  const apiKey = process.env.OPENAI_API_KEY;
-  const model = process.env.OPENAI_MODEL;
-  if (!apiKey || !model) return null;
+async function requestCommentarySentence(
+  ball: VerifiedCommentaryInput,
+  choices: string[]
+): Promise<string | null> {
+  const client = getGeminiClient();
+  if (!client) return null;
 
-  const configuredTimeout = Number(process.env.OPENAI_TIMEOUT_MS);
-  const timeout = Number.isFinite(configuredTimeout) && configuredTimeout > 0
-    ? Math.min(configuredTimeout, 5_000)
-    : 3_000;
   try {
-    const client = new OpenAI({ apiKey, timeout, maxRetries: 0 });
-    const response = await client.responses.create({
-      model,
-      instructions: "Select the single most suitable complete one-line commentary sentence from the supplied verified options. Return it exactly as provided. Do not add, remove, or change facts or text.",
-      input: JSON.stringify({
-        matchId: ball.matchId,
-        innings: ball.innings,
-        inningsCycle: ball.inningsCycle,
-        over: ball.over,
-        ballInOver: ball.ballInOver,
-        batter: ball.batter,
-        bowler: ball.bowler,
-        batterRuns: ball.runs,
-        extras: ball.extras,
-        extraType: ball.extraType,
-        wickets: ball.wickets,
-        totalRuns: ball.totalRuns,
-        legalDelivery: ball.legalDelivery,
-        verifiedCommentaryChoices: choices
-      }),
-      text: {
-        format: {
-          type: "json_schema",
-          name: "verified_ball_commentary",
-          strict: true,
-          schema: {
-            type: "object",
-            properties: { commentary: { type: "string", enum: choices } },
-            required: ["commentary"],
-            additionalProperties: false
-          }
+    const response = await client.models.generateContent({
+      model: getGeminiModel(),
+      contents: `Select exactly one commentary sentence from these verified options.
+Do not invent or modify any facts.
+Verified options: ${JSON.stringify(choices)}
+Delivery data: ${JSON.stringify(ball)}`,
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            commentary: { type: Type.STRING, enum: choices }
+          },
+          required: ["commentary"]
         }
       }
     });
-    const result = JSON.parse(response.output_text) as { commentary?: unknown };
-    return typeof result.commentary === "string" && choices.includes(result.commentary)
-      ? result.commentary
+
+    const parsed = JSON.parse(response.text ?? "") as {
+      commentary?: unknown;
+    };
+
+    return typeof parsed.commentary === "string" &&
+      choices.includes(parsed.commentary)
+      ? parsed.commentary
       : null;
   } catch {
     return null;

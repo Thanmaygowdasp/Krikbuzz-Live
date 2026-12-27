@@ -318,7 +318,7 @@ router.get("/:id/scoreboard", async (req, res) => {
             : null;
 
         const ballsRemaining = innings === 2
-            ? Math.max(0, 120 - legalBalls)
+            ? Math.max(0, match.totalOvers * 6 - legalBalls)
             : null;
 
         let result: string | null = null;
@@ -347,7 +347,8 @@ router.get("/:id/scoreboard", async (req, res) => {
             runsRequired,
             ballsRemaining,
             result,
-            status: match.status
+            status: match.status,
+            totalOvers: match.totalOvers
         });
 
     } catch (error) {

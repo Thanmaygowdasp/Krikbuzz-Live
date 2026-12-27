@@ -59,6 +59,19 @@ async function main() {
             const teamA = String(req.body.teamA || "").trim();
             const teamB = String(req.body.teamB || "").trim();
             const title = String(req.body.title || "").trim();
+            const totalOvers = req.body.totalOvers === undefined
+                ? 20
+                : Number(req.body.totalOvers);
+
+            if (
+                !Number.isInteger(totalOvers) ||
+                totalOvers < 1 ||
+                totalOvers > 50
+            ) {
+                return res.status(400).json({
+                    error: "Total overs must be a whole number between 1 and 50"
+                });
+            }
 
             if (!teamA || !teamB || teamA === teamB) {
                 return res.status(400).json({
@@ -76,6 +89,7 @@ async function main() {
                     teamB,
                     status: "LIVE",
                     currentInnings: 1,
+                    totalOvers,
                     currentInningsCycle: 1
                 }
             });

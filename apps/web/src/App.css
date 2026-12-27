@@ -1395,6 +1395,60 @@ footer p {
   animation: loading-pulse 1.5s ease-in-out infinite;
 }
 
+/* Match Creation Form */
+.create-match-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: center;
+}
+
+.create-match-form input,
+.create-match-form select {
+  width: 100%;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border-color, #333);
+  border-radius: 10px;
+  background: var(--card-bg, #151923);
+  color: inherit;
+  font: inherit;
+  outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.create-match-form input:focus,
+.create-match-form select:focus {
+  border-color: #7c6cff;
+  box-shadow: 0 0 0 3px rgba(124, 108, 255, 0.15);
+}
+
+.create-match-form select {
+  cursor: pointer;
+}
+
+.create-match-form label {
+  font-size: 13px;
+  font-weight: 600;
+  color: inherit;
+}
+
+.create-match-form button {
+  width: 100%;
+  min-height: 44px;
+}
+
+.create-match-form input::placeholder {
+  color: #9298a8;
+  opacity: 1;
+}
+
+@media (max-width: 600px) {
+  .create-match-form {
+    grid-template-columns: 1fr;
+  }
+}
+
 @keyframes loading-pulse {
   0%, 100% {
     opacity: 1;
